@@ -1888,6 +1888,7 @@ subroutine pack_nb_nogrdptrs(kk, i, xk, yk, zk, imagcrds, cutoffsq, numlist, &
                              ibelly)
 
   use qmmm_module, only : qmmm_nml,qmmm_struct
+  use ani_module, only : ani_nml, ani_struct
 #ifdef MPI /* SOFT CORE */
   use softcore, only : nsc, ifsc
 #endif
@@ -1937,6 +1938,16 @@ subroutine pack_nb_nogrdptrs(kk, i, xk, yk, zk, imagcrds, cutoffsq, numlist, &
 
         ! Skip interaction with all other QM atoms
         exclude(qmmm_struct%iqmatoms(qm_temp_count2)) = i
+      end do
+    end if
+  end if
+
+  if (ani_nml%ifmlp) then
+    if (ani_struct%ani_isani(i) == 1) then ! then current atom is a QM atom
+      do qm_temp_count2 = 1, ani_struct%nquant
+
+        ! Skip interaction with all other QM atoms
+        exclude(ani_struct%ani_mask_index(qm_temp_count2)) = i
       end do
     end if
   end if

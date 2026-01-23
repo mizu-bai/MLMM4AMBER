@@ -77,8 +77,9 @@ use iso_c_binding
                        real_mass, itimass
   use qmmm_module, only : qmmm_nml
   use ani_module, only: ani_nml, ani_struct
+  use mlp_utils, only: position_link_atoms_mlp, adj_mm_link_pair_crd_mlp, rst_mm_link_pair_crd_mlp
   use call_ani, only: init_ani, mlp_potential_forward, get_ani_virial, mlp_get_energy, ani_zero_grad, compute_confining_potential
-  use ml_shared, only: ml_force, ani_mask_index
+  use mlp_utils, only: distribute_link_atom_force_mlp
   use findmask
   use constants, only: zero, one
   use relax_mat
@@ -274,32 +275,33 @@ double precision ani_x, ani_y, ani_z
   call trace_enter( 'force' )
 
   call timer_start(TIME_FORCE)
-
 # ifdef MPI
   if (sanderrank == 0) then
 # endif /* MPI */
 
-if (ani_nml%ifmlp .eqv. .True.) then
+if (ani_nml%ifmlp) then
 
+
+  ! update MLIP coordinates
   ani_j = 0 
   do ani_i = 1, ani_nml%ani_natom
     ani_j = ani_j + 1
     ani_struct%ani_coordinates((ani_j-1)*3+1) = x(3*(ani_struct%ani_mask_index(ani_i)-1)+1)
     ani_struct%ani_coordinates((ani_j-1)*3+2) = x(3*(ani_struct%ani_mask_index(ani_i)-1)+2)
     ani_struct%ani_coordinates((ani_j-1)*3+3) = x(3*(ani_struct%ani_mask_index(ani_i)-1)+3)
-
-    !print *, "Coordinate for atom", i, ":", &
-    !          ani_struct%ani_coordinates(ani_j, 1), &
-    !          ani_struct%ani_coordinates(ani_j, 2), &
-    !          ani_struct%ani_coordinates(ani_j, 3) 
   end do
-
+  ! update link atom coordinate
+  if (ani_struct%nlink>0) then
+    call position_link_atoms_mlp(x)
+  end if
   ! 开始计时
   !call cpu_time(ani_start_time)
-
   ! 调用目标函数
-  call mlp_potential_forward(ani_struct%ani_species, ani_struct%ani_coordinates, ani_nml%ani_natom)
-  
+  if (ani_struct%nlink>0) then
+    call mlp_potential_forward(ani_struct%ani_species, ani_struct%ani_coordinates, ani_nml%ani_natom+ani_struct%nlink)
+  else
+    call mlp_potential_forward(ani_struct%ani_species, ani_struct%ani_coordinates, ani_nml%ani_natom)
+  end if
   !ani_x = 0.0d0
   !ani_y = 0.0d0
   !ani_z = 0.0d0
@@ -340,7 +342,6 @@ endif
 # ifdef MPI
   endif
 # endif /* MPI */
-
 
 
   if ( idecomp /= 0 .and. icfe == 0) then
@@ -433,7 +434,6 @@ endif
     call sebomd_save_forces(0, natom, f, xx(gradsebomd), xx(grad1tmp), &
                             xx(grad2tmp))
   end if
-
 #ifndef PUPIL_SUPPORT
   if (igb == 0 .and. ipb == 0 .and. iyammp == 0) then
 
@@ -535,6 +535,9 @@ endif
     ! pair atoms must be the coordinates of the link atoms here.
     if (qmmm_nml%ifqnt) then
       call adj_mm_link_pair_crd(x)
+    end if 
+    if (ani_nml%ifmlp) then
+      call adj_mm_link_pair_crd_mlp(x)
     end if
 
 #ifdef LES
@@ -565,13 +568,28 @@ endif
     if (qmmm_nml%ifqnt) then
       call rst_mm_link_pair_crd(x)
     end if
+    if (ani_nml%ifmlp) then
+      call rst_mm_link_pair_crd_mlp(x)
+    end if
     call timer_stop(TIME_GBRAD1)
     call timer_stop(TIME_EGB)
   end if
   ! End EGB
 
   
-
+!         if (ani_struct%ifmlp == 1) then
+!            ! Ewald force will put the potential into the qm_ewald%mmpot array.
+!            call timer_start(TIME_EWALD)
+!            call ewald_force(x, natom, ix(i04), ix(i06), xx(l15), cn1, cn2, cn6, cn7, cn8, & ! New2021
+!                        C4Pairwise, eelt, epolar, f, xx, ix, ipairs, xx(l45), virvsene, &
+!                        xx(lpol), &
+! #ifdef HAS_10_12
+!                 xx(lpol2), .true., cn3, cn4, cn5, asol, bsol)
+! #else
+!            xx(lpol2), .true., cn3, cn4, cn5 )
+! #endif
+!            call timer_stop(TIME_EWALD)
+!         endif
   
   ! QM/MM Contributions are now calculated before the NON-Bond info.
   if (qmmm_nml%ifqnt) then
@@ -624,6 +642,22 @@ endif
   end if
   !END qm/mm contributions, triggered by ifqnt in the qmmm_nml namelist
 
+    if (ani_nml%ifmlp .and. mytaskid == 0) then
+      call mlp_get_energy(ani_struct%ani_energy, ani_struct%ani_gradient)
+
+      if (ani_struct%nlink > 0) then 
+        call ani_zero_grad(ani_struct%ani_gradient,ani_nml%ani_natom+ani_struct%nlink)
+      else
+        call ani_zero_grad(ani_struct%ani_gradient,ani_nml%ani_natom)
+      end if
+      
+      if (nstep == 0) then
+        ani_struct%ani_reference_energy = ani_struct%ani_energy
+      end if
+      ani_struct%ani_energy = ani_struct%ani_energy - ani_struct%ani_reference_energy
+      !ani_struct%ani_energy = ani_struct%ani_reference_energy
+
+    end if
 #include "pupil_force.inc"
 
   if (iamoeba .eq. 1) vir(1:4)=0.0
@@ -1066,26 +1100,24 @@ endif
     vir(1) = vir(1)+0.5d0*molvir(1,1)
     vir(2) = vir(2)+0.5d0*molvir(2,2)
     vir(3) = vir(3)+0.5d0*molvir(3,3)
-    if (ani_nml%ifmlp) then
-      call mlp_get_energy(ani_struct%ani_energy, ani_struct%ani_gradient)
-
-      ! Update the energy
-      if (nstep == 0) then
-        ani_struct%ani_reference_energy = ani_struct%ani_energy
-      end if
-      ani_struct%ani_energy = ani_struct%ani_energy - ani_struct%ani_reference_energy
-      call ani_zero_grad(ani_struct%ani_gradient,ani_nml%ani_natom)
       
       if (ani_nml%mlp_confine == 1) then
-        call compute_confining_potential(ani_struct%ani_gradient, ani_struct%ani_coordinates, ani_struct%ani_mass_center, ani_nml%ani_natom, ani_nml%confine1, ani_nml%confine2, ani_nml%confinek, ani_struct%confine_energy)
+        if (ani_struct%nlink > 0) then 
+          call compute_confining_potential(ani_struct%ani_gradient, ani_struct%ani_coordinates, ani_struct%ani_mass_center, ani_nml%ani_natom, ani_nml%confine1, ani_nml%confine2, ani_nml%confinek)
+        else
+          call compute_confining_potential(ani_struct%ani_gradient, ani_struct%ani_coordinates, ani_struct%ani_mass_center, ani_nml%ani_natom+ani_struct%nlink, ani_nml%confine1, ani_nml%confine2, ani_nml%confinek)
+        endif 
       end if
       
       ! At the moment, gradient equals force
-      call get_ani_virial(ani_struct%ani_virial, ani_struct%ani_gradient, ani_struct%ani_coordinates, ani_nml%ani_natom)
+      if (ani_struct%nlink > 0) then
+        call get_ani_virial(ani_struct%ani_virial, ani_struct%ani_gradient, ani_struct%ani_coordinates, ani_nml%ani_natom+ani_struct%nlink)
+      else
+        call get_ani_virial(ani_struct%ani_virial, ani_struct%ani_gradient, ani_struct%ani_coordinates, ani_nml%ani_natom)
+      end if
       vir(1) = vir(1)+ani_struct%ani_virial(1)
       vir(2) = vir(2)+ani_struct%ani_virial(2)
       vir(3) = vir(3)+ani_struct%ani_virial(3)
-    endif
   end if
 
   if (igb == 0 .and. ipb == 0 .and. iyammp == 0) then
@@ -1507,21 +1539,37 @@ endif
   endif
   
 # endif /* MPI */  
-  !write(6,*) "ani_grad", ani_grad(1:3)
   
-
-  if (sanderrank .eq. 0) then
-    ani_j = 0 
-    do ani_i = 1, ani_nml%ani_natom
-      ani_j = ani_j + 1
-      f(3*(ani_mask_index(ani_i)-1)+1) = f(3*(ani_mask_index(ani_i)-1)+1) + (ani_struct%ani_gradient((ani_j-1)*3+1))
-      f(3*(ani_mask_index(ani_i)-1)+2) = f(3*(ani_mask_index(ani_i)-1)+2) + (ani_struct%ani_gradient((ani_j-1)*3+2))
-      f(3*(ani_mask_index(ani_i)-1)+3) = f(3*(ani_mask_index(ani_i)-1)+3) + (ani_struct%ani_gradient((ani_j-1)*3+3))
-    end do
-  endif
 
 #ifdef MPI
   ! Nudged Elastic Band (NEB) is only supported with MPI
+    ! Only update no-link atom force to AMBER arrays
+  if (sanderrank .eq. 0) then
+
+      if (ani_nml%ifmlp) then
+        !write(6,*) f(ani_struct%ani_mask_index(ani_struct%link_pairs(2,1))*3-2),f(ani_struct%ani_mask_index(ani_struct%link_pairs(2,1))*3-1),f(ani_struct%ani_mask_index(ani_struct%link_pairs(2,1))*3)
+        !write(6,*) f(55),f(56),f(57)
+        !write(6,*) f(ani_struct%link_pairs(1,1)*3-2),f(ani_struct%link_pairs(1,1)*3-1),f(ani_struct%link_pairs(1,1)*3)
+        !write(6,*) f(37),f(38),f(39)
+        !write(6,*) "After Update"
+        if (ani_struct%nlink>0) then
+          ! write(6,*) "call distribute"
+          call distribute_link_atom_force_mlp(x,natom,f)
+        end if
+        !write(6,*) f(ani_struct%ani_mask_index(ani_struct%link_pairs(2,1))*3-2),f(ani_struct%ani_mask_index(ani_struct%link_pairs(2,1))*3-1),f(ani_struct%ani_mask_index(ani_struct%link_pairs(2,1))*3)
+        !write(6,*) f(ani_struct%link_pairs(1,1)*3-2),f(ani_struct%link_pairs(1,1)*3-1),f(ani_struct%link_pairs(1,1)*3)
+  
+
+
+      ani_j = 0 
+      do ani_i = 1, ani_nml%ani_natom
+        ani_j = ani_j + 1
+        f(3*(ani_struct%ani_mask_index(ani_i)-1)+1) = f(3*(ani_struct%ani_mask_index(ani_i)-1)+1) + (ani_struct%ani_gradient((ani_j-1)*3+1))
+        f(3*(ani_struct%ani_mask_index(ani_i)-1)+2) = f(3*(ani_struct%ani_mask_index(ani_i)-1)+2) + (ani_struct%ani_gradient((ani_j-1)*3+2))
+        f(3*(ani_struct%ani_mask_index(ani_i)-1)+3) = f(3*(ani_struct%ani_mask_index(ani_i)-1)+3) + (ani_struct%ani_gradient((ani_j-1)*3+3))
+      end do
+    end if 
+  endif
   if (ineb > 0) then
 
     ! Only the master thread will do NEB

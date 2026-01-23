@@ -2,29 +2,88 @@
 
 #Source Listing
 #---------------------------------------------------------------------------------------------------------------------------------------------------------------------
-set(ANI_CPP_LIB_SOURCES ani.cpp ani.hpp mace.cpp mace.hpp mlp_potential.cpp mlp_potential.hpp)
+set(ANI_CPP_LIB_SOURCES ani.cpp ani.hpp mace.cpp mace.hpp mlp_potential.cpp mlp_potential.hpp mlp_device.hpp aimnet.cpp aimnet.hpp spookynet.cpp spookynet.hpp eann.hpp eann.cpp)
 
-list(APPEND CMAKE_PREFIX_PATH "/home/wayne/software/amberani/test/libtorch12_1/libtorch")
+# ========== ML/MM LibTorch Configuration ==========
+# Direct libtorch configuration - bypasses 3rdPartyTools complexity
+if(DEFINED TORCH_HOME)
+    message(STATUS "=====================================")
+    message(STATUS "ML/MM: Using TORCH_HOME=${TORCH_HOME}")
 
-find_package(Torch REQUIRED)
-message(STATUS "TORCH_INCLUDE_DIRS: ${TORCH_INCLUDE_DIRS}")
-message(STATUS "TORCH_INCLUDE_DIRS: ${TORCH_INCLUDE_DIRS}")
-message(STATUS "TORCH_INCLUDE_DIRS: ${TORCH_INCLUDE_DIRS}")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3")
-set(CMAKE_BUILD_TYPE Release)
-add_library(mlp_potential_lib ${ANI_CPP_LIB_SOURCES})
-target_include_directories(mlp_potential_lib PUBLIC ${TORCH_INCLUDE_DIRS})
-target_link_libraries(mlp_potential_lib PUBLIC ${TORCH_LIBRARIES})
-set_property(TARGET mlp_potential_lib PROPERTY POSITION_INDEPENDENT_CODE ON)
-set_property(TARGET mlp_potential_lib PROPERTY CXX_STANDARD 17)
+    # Add libtorch to CMAKE_PREFIX_PATH for find_package
+    list(APPEND CMAKE_PREFIX_PATH "${TORCH_HOME}")
 
-# Debug: 输出 Torch 库路径
-message(STATUS "Torch libraries: ${TORCH_LIBRARIES}")
+    # Configure MKL for libtorch (Intel oneAPI MKL)
+    set(MKL_ROOT "/opt/intel/oneapi/mkl/latest" CACHE PATH "MKL root directory")
+    set(ENV{MKLROOT} "/opt/intel/oneapi/mkl/latest")
+    list(APPEND CMAKE_PREFIX_PATH "/opt/intel/oneapi/mkl/latest")
+
+    # Isolate libtorch's MKL from Amber's MKL to avoid conflicts
+    list(REMOVE_ITEM CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake/hanjianwei")
+
+    # Find libtorch
+    find_package(Torch REQUIRED)
+
+    # Restore Amber's cmake module path
+    list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake/hanjianwei")
+
+    message(STATUS "ML/MM enabled with libtorch")
+    message(STATUS "TORCH_INCLUDE_DIRS: ${TORCH_INCLUDE_DIRS}")
+    message(STATUS "TORCH_LIBRARIES: ${TORCH_LIBRARIES}")
+    message(STATUS "=====================================")
+
+    # Build MLP potential library
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3")
+    set(CMAKE_BUILD_TYPE Release)
+    add_library(mlp_potential_lib ${ANI_CPP_LIB_SOURCES})
+    target_include_directories(mlp_potential_lib PUBLIC ${TORCH_INCLUDE_DIRS})
+    target_link_libraries(mlp_potential_lib PUBLIC ${TORCH_LIBRARIES})
+    set_property(TARGET mlp_potential_lib PROPERTY POSITION_INDEPENDENT_CODE ON)
+    set_property(TARGET mlp_potential_lib PROPERTY CXX_STANDARD 17)
+
+    # Set RPATH so that sander can find libtorch at runtime
+    set_target_properties(mlp_potential_lib PROPERTIES
+        BUILD_RPATH "${TORCH_HOME}/lib"
+        INSTALL_RPATH "${TORCH_HOME}/lib")
+    set(MLMM_ENABLED TRUE)
+else()
+    # TORCH_HOME not defined - create stub library for compilation
+    # This allows building sander without ML/MM to generate .mod files
+    message(STATUS "=====================================")
+    message(STATUS "ML/MM: TORCH_HOME not defined")
+    message(STATUS "Building stub mlp_potential_lib (ML/MM disabled)")
+    message(STATUS "=====================================")
+
+    # Create a minimal stub library with correct C binding names
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/mlp_stub.cpp
+"// Stub for mlp_potential_lib when libtorch is not available
+#include <cstdio>
+extern \"C\" {
+    void init_mlp_potential(int* atom_num, const char* mlp_model, int* gpu_id) {
+        printf(\"Warning: ML/MM stub called - libtorch not available\\n\");
+    }
+    void mlp_potential_forward(int* species, float* coords, int* atom_num) {}
+    void mlp_potential_process(float* energy, double* force) {
+        *energy = 0.0f;
+    }
+    void set_mlp_charge_mult(float* charge, int* mult) {}
+    void cleanup_ani() {}
+}
+")
+    add_library(mlp_potential_lib ${CMAKE_CURRENT_BINARY_DIR}/mlp_stub.cpp)
+    set_property(TARGET mlp_potential_lib PROPERTY POSITION_INDEPENDENT_CODE ON)
+    set(MLMM_ENABLED FALSE)
+endif()
 #common source.
 #Contained in every executable and library, but may get built differently in different versions
-set(SANDER_COMMON_SOURCE nonbond_list.F90 resamplekin.F90 boost-gamma-distribution.cpp les.F90 state.F90  cmd_vars.F90 nose_hoover.F90
-	abfqmmm_module.F90 charmm.F90 molecule.F90 parms.F90 memory_module.F90 stack.F90
-    trace.F90 rmsgrd.F90  icosasurf.F90 findmask.F90  ips.F90 file_io_dat.F90 decomp.F90
+# NOTE: ani_module.F90 must come before nonbond_list.F90 because nonbond_list depends on ani_module
+# Similarly, findmask.F90 must come before ani_module.F90
+set(SANDER_COMMON_SOURCE
+    findmask.F90 trace.F90 parms.F90
+    ani_module.F90 ani_namelist_read.F90 call_ani.F90 ani_set_mm_para.F90 mlp_link_atoms.F90
+    nonbond_list.F90 resamplekin.F90 boost-gamma-distribution.cpp les.F90 state.F90 cmd_vars.F90 nose_hoover.F90
+	abfqmmm_module.F90 charmm.F90 molecule.F90 memory_module.F90 stack.F90
+    rmsgrd.F90 icosasurf.F90 ips.F90 file_io_dat.F90 decomp.F90
     softcore.F90 ew_bspline.F90 bintraj.F90 sglds.F90
     amoeba_valence.F90 amoeba_multipoles.F90 amoeba_recip.F90 amoeba_interface.F90
     amoeba_direct.F90 amoeba_mdin.F90 amoeba_adjust.F90 amoeba_self.F90
@@ -49,8 +108,7 @@ set(SANDER_COMMON_SOURCE nonbond_list.F90 resamplekin.F90 boost-gamma-distributi
     nfe-cv-PAIR_DIHEDRAL.F90 nfe-cv-PATTERN_DIHEDRAL.F90 nfe-cv-DF_COM_DISTANCE.F90
     nfe-smd-hooks.F90 nfe-umbrella.F90 nfe-utils.F90 nfe-value.F90 mt19937.F90
     pol_gauss.F90 quench.F90 external.F90 relaxmd.F90 music_module.F90 constante.F90
-    rattle.F90 md_scheme.F90 cewmod.F90
-    ani_module.F90 ani_namelist_read.F90 call_ani.F90 ani_set_mm_para.F90)
+    rattle.F90 md_scheme.F90 cewmod.F90)
 
 set(EMIL_SOURCE emil.F90 mdin_emil_dat.F90)
 
@@ -378,6 +436,12 @@ endif()
 
 add_executable(sander $<TARGET_OBJECTS:sander_base_obj> ${RISM_SANDER_IFACE})
 target_link_libraries(sander mlp_potential_lib)
+# Set RPATH for sander to find libtorch at runtime
+if(MLMM_ENABLED)
+    set_target_properties(sander PROPERTIES
+        BUILD_RPATH "${TORCH_HOME}/lib"
+        INSTALL_RPATH "${TORCH_HOME}/lib")
+endif()
 list(APPEND EXECUTABLES sander)
 
 # --------------------------------------------------------------------
@@ -475,6 +539,12 @@ if(MPI)
 	add_executable(sander.MPI $<TARGET_OBJECTS:sander_base_obj_mpi> ${RISM_SANDER_IFACE_MPI})
 	target_link_libraries(sander.MPI mpi_fortran)
 	target_link_libraries(sander.MPI mlp_potential_lib)
+	# Set RPATH for sander.MPI to find libtorch at runtime
+	if(MLMM_ENABLED)
+	    set_target_properties(sander.MPI PROPERTIES
+	        BUILD_RPATH "${TORCH_HOME}/lib"
+	        INSTALL_RPATH "${TORCH_HOME}/lib")
+	endif()
 
 	list(APPEND MPI_EXECUTABLES sander.MPI)
 
@@ -639,3 +709,6 @@ install(TARGETS ${MPI_EXECUTABLES} DESTINATION ${BINDIR} COMPONENT MPI)
 install(TARGETS ${CUDA_EXECUTABLES} ${CUDA_MPI_EXECUTABLES} DESTINATION ${BINDIR} COMPONENT CUDA)
 install(TARGETS ${OPENMP_EXECUTABLES} DESTINATION ${BINDIR} COMPONENT OpenMP)
 install_libraries(${LIBRARIES})
+
+# Install ML/MM potential library
+install(TARGETS mlp_potential_lib DESTINATION ${LIBDIR})

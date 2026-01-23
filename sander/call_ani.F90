@@ -11,10 +11,11 @@ module call_ani
             integer(c_int), intent(in) :: atom_num
         end subroutine mlp_potential_forward
 
-        subroutine init_ani(atom_num, mlp_model) bind(C, name="init_mlp_potential")
+        subroutine init_ani(atom_num, mlp_model, gpu_id) bind(C, name="init_mlp_potential")
             use iso_c_binding
             integer(c_int), intent(in) :: atom_num
-            integer(c_int), intent(in) :: mlp_model
+            character(c_char), intent(in) :: mlp_model(*)  ! Model name string
+            integer(c_int), intent(in) :: gpu_id
         end subroutine init_ani
 
         subroutine mlp_get_energy(energy,force) bind(C, name="mlp_potential_process")
@@ -22,6 +23,12 @@ module call_ani
             real(c_float), intent(out) :: energy
             double precision, intent(out) :: force(*)
         end subroutine mlp_get_energy
+
+        subroutine set_mlp_charge_mult(charge, mult) bind(C, name="set_mlp_charge_mult")
+            use iso_c_binding
+            real(c_float), intent(in) :: charge
+            integer(c_int), intent(in) :: mult
+        end subroutine set_mlp_charge_mult
 
     end interface
 
@@ -52,12 +59,12 @@ module call_ani
         double precision :: sum_x, sum_y, sum_z
         integer :: i
 
-        ! 初始化总和变量
+        ! Initialize sum variables
         sum_x = 0.0d0
         sum_y = 0.0d0
         sum_z = 0.0d0
 
-        ! 计算x, y, z三个方向上的总和
+        ! Calculate sums in x, y, z directions
         do i = 1, natom
             sum_x = sum_x + grad(3*i - 2)
             sum_y = sum_y + grad(3*i - 1)
@@ -67,6 +74,7 @@ module call_ani
         grad(1) = grad(1) - sum_x
         grad(2) = grad(2) - sum_y
         grad(3) = grad(3) - sum_z
+        !write(6,*) sum_x,sum_y,sum_z
 
 
     end subroutine ani_zero_grad
@@ -90,48 +98,43 @@ module call_ani
 
     end subroutine ani_get_mass_center
 
-    ! 计算限制势能和力的子程序
-    subroutine compute_confining_potential(force, coordinates, mass_center, atom_num, r1, r2, k, energy)
+    ! Subroutine to compute confining potential and force
+    subroutine compute_confining_potential(force, coordinates, mass_center, atom_num, r1, r2, k)
         implicit none
-        ! 输入参数
+        ! Input parameters
         real, intent(in) :: mass_center(3)
         real(c_float), intent(in) :: coordinates(3*atom_num)
         real, intent(in) :: r1, r2, k
         integer, intent(in) :: atom_num
         double precision, intent(inout) :: force(3*atom_num)
-        
-        ! 输出参数
-        double precision, intent(out) :: energy
 
-        ! 局部变量
+        ! Local variables
         integer :: i
         real :: dx, dy, dz, r
         real :: ux, uy, uz
         real :: fx, fy, fz
 
         real :: constant_r
-        double precision :: total_energy
 
         constant_r = r2 - r1
-        total_energy = 0.0d0
 
         do i = 1, atom_num
-            ! 计算与质心的位移向量
+            ! Calculate displacement vector from center of mass
             dx = dble(coordinates(3*i-2)) - mass_center(1)
             dy = dble(coordinates(3*i-1)) - mass_center(2)
             dz = dble(coordinates(3*i))   - mass_center(3)
 
-            ! 计算距离 r
+            ! Calculate distance r
             r = sqrt(dx*dx + dy*dy + dz*dz)
+
             if (r < r1) then
-                ! 区域一：不施加额外的力和势能
+                ! Region 1: No additional force applied
                 cycle
             else if (r <= r2) then
 
-                ! 区域二：线性增长力 F = -k * (r - r1) * unit_vector
-                ! 势能 V = 0.5 * k * (r - r1)^2
+                ! Region 2: Linear increasing force F = -k * (r - r1) * unit_vector
 
-                ! 计算单位向量
+                ! Calculate unit vector
                 if (r /= 0.0) then
                     ux = dx / r
                     uy = dy / r
@@ -142,24 +145,20 @@ module call_ani
                     uz = 0.0
                 end if
 
-                ! 计算力
+                ! Calculate force
                 fx = -k * (r - r1) * ux
                 fy = -k * (r - r1) * uy
                 fz = -k * (r - r1) * uz
 
-                ! 累加到总力
+                ! Accumulate to total force
                 force(3*i-2) = force(3*i-2) + fx
                 force(3*i-1) = force(3*i-1) + fy
                 force(3*i)   = force(3*i)   + fz
 
-                ! 计算并累加势能
-                total_energy = total_energy + 0.5d0 * k * (r - r1)**2
-
             else
-                ! 区域三：恒定力 F = -k * (r2 - r1) * unit_vector
-                ! 势能 V = 0.5 * k * (constant_r)^2 + k * constant_r * (r - r2)
+                ! Region 3: Constant force F = -k * (r2 - r1) * unit_vector
 
-                ! 计算单位向量
+                ! Calculate unit vector
                 if (r /= 0.0) then
                     ux = dx / r
                     uy = dy / r
@@ -170,23 +169,17 @@ module call_ani
                     uz = 0.0
                 end if
 
-                ! 计算力
+                ! Calculate force
                 fx = -k * constant_r * ux
                 fy = -k * constant_r * uy
                 fz = -k * constant_r * uz
 
-                ! 累加到总力
+                ! Accumulate to total force
                 force(3*i-2) = force(3*i-2) + fx
                 force(3*i-1) = force(3*i-1) + fy
                 force(3*i)   = force(3*i)   + fz
-
-                ! 计算并累加势能
-                total_energy = total_energy + 0.5d0 * k * (constant_r)**2 + k * constant_r * (r - r2)
             end if
         end do
-
-        ! 将总能量赋值给输出参数
-        energy = total_energy
 
     end subroutine compute_confining_potential
 

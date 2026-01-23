@@ -434,7 +434,8 @@ subroutine grad_sumrc( &
 #endif
       nmine,qm_pot_only )
   use constants, only:INV_AMBER_ELECTROSTATIC, zero
-  use qmmm_module, only : qmewald, qmmm_struct
+  use qmmm_module, only : qmewald, qmmm_struct, qmmm_nml
+  use ani_module, only : ani_struct
 #ifdef MPI
   use ew_bspline,only:kbot,ktop
 #endif
@@ -502,14 +503,21 @@ subroutine grad_sumrc( &
    if(qm_pot_only)then
 !  ===============  Below for qm grad sum yielding recip potential ======
       !1 to nquant_nlink
-      qmewald%mmpot(1:qmmm_struct%nquant_nlink)=zero      
+      if (qmmm_nml%ifqnt) then
+         qmewald%mmpot(1:qmmm_struct%nquant_nlink)=zero  
+      end if     
+
       do im = 1,nmine
 #ifdef MPI
          n = my_cg(im)
 #else
          n = im
 #endif
-         do_atom = (qmmm_struct%atom_mask(n) .or. qmmm_struct%mm_link_mask(n))
+         if (qmmm_nml%ifqnt) then
+            do_atom = (qmmm_struct%atom_mask(n) .or. qmmm_struct%mm_link_mask(n))
+         else if (ani_struct%ifmlp == 1) then
+            do_atom = (ani_struct%ani_isani(n) == 1 .or. ani_struct%mm_link_mask(n))
+         end if  
          if (do_atom) then
            f1 = zero
            i00 = int(fr1(im)) - order

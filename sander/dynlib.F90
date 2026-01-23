@@ -452,19 +452,11 @@ subroutine prntmd(nstep, time, ener, onefac, iout7, rms)
     end if
   end if
 
-if (ani_nml%ifmlp) then
-    if (ani_nml%mlp_confine == 1) then
-        write(6, '(1x,a33,i4,5x,a12,f12.2, 1x,a15,f12.2)') 'ANI atoms = ', &
-              ani_nml%ani_natom, 'ANI Energy = ', &
-              ani_struct%ani_energy, 'Confine Energy = ', &
-              ani_struct%confine_energy
-    else
-        write(6, '(1x,a33,i4,5x,a12,f12.2)') 'ANI atoms = ', &
-              ani_nml%ani_natom, 'ANI Energy = ', &
-              ani_struct%ani_energy
-    end if
-end if
-
+  if (ani_nml%ifmlp) then
+    write(6,'(1x,a33,i4,5x,a12,f12.2)') 'ANI atoms = ', &
+                                   ani_nml%ani_natom, 'ANI Energy = ', &
+                                   ani_struct%ani_energy
+  end if
 
   write(6, 9018) nstep,time,temp,press
   write(6, 9028) etot,ektot,epot
@@ -722,18 +714,10 @@ end if
   end if
 
   if (ani_nml%ifmlp) then
-      if (ani_nml%mlp_confine == 1) then
-          write(7, '(1x,a33,i4,5x,a12,f12.2, 1x,a15,f12.2)') 'ANI atoms = ', &
-                ani_nml%ani_natom, 'ANI Energy = ', &
-                ani_struct%ani_energy, 'Confine Energy = ', &
-                ani_struct%confine_energy
-      else
-          write(7, '(1x,a33,i4,5x,a12,f12.2)') 'ANI atoms = ', &
-                ani_nml%ani_natom, 'ANI Energy = ', &
-                ani_struct%ani_energy
-      end if
+    write(7,'(1x,a33,i4,5x,a12,f12.2)') 'ANI atoms = ', &
+                                   ani_nml%ani_natom, 'ANI Energy = ', &
+                                   ani_struct%ani_energy
   end if
-
 
   write(7, 9018) nstep, time, temp, press
   write(7, 9028) etot, ektot, epot

@@ -9,8 +9,9 @@
 !         routine will manage all operations of the program.
 !------------------------------------------------------------------------------
 subroutine sander()
-  use call_ani, only : init_ani
+  use call_ani, only : init_ani, set_mlp_charge_mult
   use ani_set_mm_para, only : ani_setbon, ani_setang, ani_setdih
+  use mlp_utils, only : identify_link_atoms_mlp, position_link_atoms_mlp, print_link_atom_info_mlp, mlp_save_charge
   use ipimod, only : init_ipi, loop_ipi
   use constants, only : INV_AMBER_ELECTROSTATIC
   use lmod_driver
@@ -53,9 +54,8 @@ subroutine sander()
                      deallocate_int_decomp, deallocate_real_decomp, &
                      nat, nrs
 #endif /* MPI */
-  use ani_module, only: ani_nml, ani_struct, init_isani, init_ani_coord_species
+  use ani_module, only: ani_nml, ani_struct, init_isani, init_ani_coord_species, mlp_scratch
   use mlp_namelist_read, only : read_mlp_namelist
-  use ml_shared, only: ml_force, ani_mask_index
   use sebomd_arrays, only : init_sebomd_arrays, cleanup_sebomd_arrays
 #ifdef LES
   use genbornles
@@ -238,7 +238,7 @@ subroutine sander()
 
   _REAL_ time0, time1
 
-  integer i
+  integer i,sum
 
   integer, dimension(:), allocatable :: ipairs
   logical qsetup
@@ -440,15 +440,14 @@ subroutine sander()
         !  ani_nml%ifmlp = .false.
         !  write(6, '(a)') 'ANI is not used, because the number of atoms is 0'
         !end if
-        write(6,*) ani_nml%ifmlp,"line 443"
       endif
 
 #ifdef MPI
   if (master) then
 #endif
     if (ani_nml%ifmlp .eqv. .True.) then
-
-      write(6,*) 'Testing in line 1534'
+        
+        ani_struct%natom=natom
         call init_isani(natom)
         call atommask(natom, nres, 0, ih(m04), ih(m06), ix(i02), ih(m02), x(lcrd), ani_nml%animask, ani_struct%ani_isani)
         
@@ -476,9 +475,7 @@ subroutine sander()
                 ani_struct%ani_species(ani_j) = filtered_species(ani_i)
                 ani_struct%ani_mask_index(ani_j) = ani_i
             endif
-        end do
-        ! write(6,*) 'mass:', ani_struct%ani_mass
-
+        end do      
         deallocate(filtered_species)
     endif
 #ifdef MPI
@@ -680,16 +677,11 @@ subroutine sander()
           if (sanderrank == 0) then
 # endif /* MPI */
           if (ani_nml%ifmlp .eqv. .True.) then
-            
-            write(6,*) 'ANI is determining the species of atoms in the MM region'
-            write(6,*) ani_struct%ani_species(1:ani_nml%ani_natom)
-
-            write(6,*) 'ANI mask region atoms index:'
-            write(6,*) ani_struct%ani_mask_index(1:ani_nml%ani_natom)
-
             ! ANI is Setting up MM region parameters
             ! Remove MM parameters from the list
-            write(6, '(a)') 'ANI is Setting up MM region parameters'
+
+            ani_struct%nquant=ani_nml%ani_natom
+            call identify_link_atoms_mlp(nbona, ix(iiba), ix(ijba))
 
             ! Remove bonds between ANI atoms from list (Hydrogen)
             if (nbonh .gt. 0) then
@@ -861,7 +853,6 @@ subroutine sander()
       end if
       ! End of the qmstep = 1 block
 
-      write(6,*) 'Testing in line 724', ani_nml%ifmlp
       ! Call the fastwat subroutine to tag those bonds which are part
       ! of 3-point water molecules. Constraints will be performed for
       ! these waters using a fast analytic routine.
@@ -878,7 +869,6 @@ subroutine sander()
       ! Assign link atoms between quantum mechanical and molecular mechanical
       ! atoms if quantum atoms are present.  After assigning the link atoms,
       ! delete all connectivity between the QM atoms.
-      write(6,*) 'Testing in line 786', ani_nml%ifmlp
       if (qmmm_nml%ifqnt) then
         if (abfqmmm_param%abfqmmm .ne. 1) then
           call identify_link_atoms(nbona, ix(iiba), ix(ijba))
@@ -1459,6 +1449,7 @@ subroutine sander()
                                              .true.)
         end if
       end if
+
       if (igb == 7 .or. igb == 8 .or. hybridgb == 7 .or. hybridgb == 8) then
 
         ! x(l97) is rborn(), the Generalized Born radii
@@ -1472,7 +1463,6 @@ subroutine sander()
       n_force_calls = 0
       do while(notdone == 1)
         n_force_calls = n_force_calls+1
-        write(6,*) 'Testing in line 1370'
         call force(x, ix, ih, ipairs, x(lcrd), x(lforce), ene,ene%vir, &
                    x(l96), x(l97), x(l98), x(l99), qsetup, &
                    do_list_update, n_force_calls)
@@ -1513,9 +1503,6 @@ subroutine sander()
            ' total.'
     end if
 
-    if (master) then
-      call amflsh(6)
-    end if
     ! End of AMBER/MPI work in this block
 
 #else
@@ -1555,7 +1542,6 @@ subroutine sander()
       call init_sebomd_arrays(natom)
     endif
 #endif /* MPI */
-
 #ifdef OPENMP
 
     ! If -openmp was specified to configure_amber then -DOPENMP is defined and
@@ -1590,7 +1576,6 @@ subroutine sander()
        end if
     end if
 #endif
-         
     ! Allocate memory for crg relocation
     if (ifcr /= 0) then
       call cr_allocate( master, natom )
@@ -1618,7 +1603,6 @@ subroutine sander()
     end if
 
     if (qmmm_nml%ifqnt) then
-
       ! Apply charge correction if required.
       if (qmmm_nml%adjust_q > 0) then
         call qmmm_adjust_q(qmmm_nml%adjust_q, natom, qmmm_struct%nquant, &
@@ -1656,6 +1640,11 @@ subroutine sander()
                                            qmmm_struct%scaled_mm_charges, &
                                            .true.)
       end if
+    end if
+
+    if (ani_nml%ifmlp) then
+      ! save the ML region partial charge for PME calculation
+      call mlp_save_charge(x(L15))
     end if
 
     ! Use the debugf namelist to activate
@@ -1806,41 +1795,77 @@ subroutine sander()
             call AM_RUNMD(ix,ih,ipairs, x(lwinv), x(lmass), x, &
                           x(lcrd), x(lvel), x(lforce), qsetup)
           else
-            write(6,*) 'Entering runmd'
-
 
 # ifdef MPI
-          
-            call mpi_bcast(ani_nml%ani_natom, 1, MPI_INTEGER, 0, &
-                  commsander, ier)
-            write(6,*) ani_nml%ani_natom
-          !if (sanderrank /= 0) then  
-          !endif
 
-          allocate(ml_force(ani_nml%ani_natom*3))
-          allocate(ani_mask_index(ani_nml%ani_natom))
+          call mpi_barrier(commsander, ier)
+          REQUIRE(ier == 0)
+          call mpi_bcast(ani_nml%ani_natom, 1, MPI_INTEGER, 0, commsander, ier)
+          REQUIRE(ier == 0)
+          call mpi_bcast(ani_struct%nlink, 1, MPI_INTEGER, 0, commsander, ier)
+          REQUIRE(ier == 0)
+          call mpi_bcast(ani_nml%lnk_dis, 1, MPI_DOUBLE_PRECISION, 0, commsander, ier)
+          REQUIRE(ier == 0)
+
+          call mpi_bcast(ani_struct%nquant, 1, MPI_INTEGER, 0, commsander, ier)
+          REQUIRE(ier == 0)
+          call mpi_bcast(ani_struct%nquant_nlink, 1, MPI_INTEGER, 0, commsander, ier)
+          REQUIRE(ier == 0)
+          call mpi_bcast(ani_struct%mm_recip_e, 1, MPI_DOUBLE_PRECISION, 0, commsander, ier)
+          REQUIRE(ier == 0)
+
+
+          !   write(6,*) "Rank ", sanderrank
+          !   write(6,*) ani_nml%ani_natom, ani_nml%ifmlp, ani_nml%lnk_dis
+          !   write(6,*) ani_struct%nlink, ani_struct%nquant, ani_struct%nquant_nlink, ani_struct%mm_recip_e
+
+          allocate(mlp_scratch%mlp_real_scratch(4*natom), stat=ier)
+          allocate(mlp_scratch%mlp_pme_scratch(natom), stat=ier)
+
+          if (.not. master) then
+              !allocate(mlp_scratch%mlp_real_scratch(4*natom), stat=ier)
+              !allocate(mlp_scratch%mlp_pme_scratch(natom), stat=ier)
+              allocate(ani_struct%mlp_resp_charges(ani_struct%nquant_nlink), stat=ier)
+              allocate(ani_struct%link_pairs(2, ani_struct%nlink), stat = ier)
+              allocate(ani_struct%ani_mask_index(ani_struct%nquant_nlink), stat=ier)
+          end if
+
+          call mpi_bcast(mlp_scratch%mlp_real_scratch, 4*natom, MPI_DOUBLE_PRECISION, 0, commsander, ier)
+          call mpi_bcast(mlp_scratch%mlp_pme_scratch, natom, MPI_DOUBLE_PRECISION, 0, commsander, ier)
+          call mpi_bcast(ani_struct%mlp_resp_charges, ani_struct%nquant_nlink, MPI_DOUBLE_PRECISION, 0, commsander, ier)
+          call mpi_bcast(ani_struct%link_pairs, 2*ani_struct%nlink, MPI_INTEGER, 0, commsander, ier)
+          call mpi_bcast(ani_struct%ani_mask_index, ani_struct%nquant_nlink, MPI_INTEGER, 0, commsander, ier)
+          call mpi_barrier(commsander, ier)
 
           if (sanderrank == 0) then
             if (ani_nml%ifmlp) then
-              ! Use ANI-2x model
-              call init_ani(ani_nml%ani_natom, ani_nml%mlp_model)
-              ani_mask_index = ani_struct%ani_mask_index
+              ani_struct%ifmlp = 1
+              ! Allocate for master rank
+
+              ani_j = 0 
+              do ani_i = 1, ani_nml%ani_natom
+                ani_j = ani_j + 1
+                ani_struct%ani_coordinates((ani_j-1)*3+1) = x(lcrd + 3*(ani_struct%ani_mask_index(ani_i)-1))
+                ani_struct%ani_coordinates((ani_j-1)*3+2) = x(lcrd + 3*(ani_struct%ani_mask_index(ani_i)-1) + 1)
+                ani_struct%ani_coordinates((ani_j-1)*3+3) = x(lcrd + 3*(ani_struct%ani_mask_index(ani_i)-1) + 2)
+              end do  
+
+              if (ani_struct%nlink>0) then
+                call position_link_atoms_mlp(x(lcrd))
+                call print_link_atom_info_mlp(ani_struct%ani_coordinates,ih(m06))
+
+              end if
+              call init_ani(ani_struct%nquant_nlink, trim(ani_nml%mlp_model)//c_null_char, ani_nml%gpu_id)
+              call set_mlp_charge_mult(ani_nml%mlp_charge, ani_nml%mlp_multi)
             endif
           end if
-
-          call mpi_barrier(commsander, ier)
-          call mpi_bcast(ani_mask_index, ani_nml%ani_natom, MPI_INTEGER, 0, commsander, ier)
-
-          if (sanderrank /= 0) then
-
-            !write(6,*) "Init 1" 
-            !write(6,*) ani_mask_index(1:22)     
-
-          endif
+            call mpi_bcast(ani_struct%ifmlp, 1, MPI_INTEGER, 0, commsander, ier)
+            call mpi_barrier(commsander, ier)
 
 # else
           if (ani_nml%ifmlp) then
-            call init_ani(ani_nml%ani_natom,ani_nml%mlp_model)
+            call init_ani(ani_nml%ani_natom, trim(ani_nml%mlp_model)//c_null_char, ani_nml%gpu_id)
+            call set_mlp_charge_mult(ani_nml%mlp_charge, ani_nml%mlp_multi)
           endif
 # endif /* MPI */
             
@@ -1973,9 +1998,7 @@ subroutine sander()
        end if
 
     case (7)
-       
        if ( master ) then
-          write(6,*) "Entering I-PI interface"
           call init_ipi()
        end if
        

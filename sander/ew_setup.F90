@@ -681,7 +681,7 @@ subroutine ewald_mem(maxpr,natom_local,numbad_nnb, &
    
    !     -- adjust ewald code: mask size
    
-   mxadjmsk = 2*numbad_nnb
+   mxadjmsk = 100*numbad_nnb
 #ifndef API
    if (do_output) write(6, '(a,4x,a,i10)') &
          '|','Adjacent nonbond minimum mask    = ', mxadjmsk
@@ -857,10 +857,10 @@ subroutine ew_startup(natom_local,iblo,inb,x,ix)
    end if
 
    ! MLP branch
-   !if (ani_nml%ifmlp) then
-   !   call load_adj_mask_qmqm(iblo,inb,natom_local,mxadjmsk,ix(imask1),ix(imask2), &
-   !        numadjst,ani_struct%ani_isani,verbose)
-   !end if
+   if (ani_nml%ifmlp) then
+      call load_adj_mask_qmqm(iblo,inb,natom_local,mxadjmsk,ix(imask1),ix(imask2), &
+           numadjst,ani_struct%ani_isani,verbose)
+   end if
 
    call load_list_mask(iblo,inb,natom_local, &
          mxlstmsk)
@@ -1108,6 +1108,7 @@ subroutine load_adj_mask_qmqm(iblo,inb,natom, &
                   ! atom pair has not yet been excluded
                   ! exclude it now
                   numqmadjst = numqmadjst + 1
+                  !write (6,*) "mask", i, j
                end if
             end if
          end do
@@ -1124,8 +1125,11 @@ subroutine load_adj_mask_qmqm(iblo,inb,natom, &
    end if
 #endif
 
-   if ( numadjst + numqmadjst > mxadjmsk) &
+   if ( numadjst + numqmadjst > mxadjmsk) then
+         !write(6,*) numadjst, numqmadjst, mxadjmsk
+         !call amflsh(6)
          call sander_bomb('load_mask','MXADJMSK not big enough!!',' ')
+   end if
 
    ! PASS 2 fill mask array
    ji=0

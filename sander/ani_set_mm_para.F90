@@ -59,21 +59,23 @@ module ani_set_mm_para
             !We will do this by creating a new type for each of the QM-QM bonds.
             !For the moment only do QM-H bonds for shake NTC=2
             !Only do this if qmshake is set.
-                if ((iatnum == 1 .OR. jatnum == 1) .AND. mlp_shake == 1) then
-                    !at least one of them is a hydrogen
-                    !We need to make a new bond type here.
-                    numbnd = numbnd+1
-                    new_rk(numbnd - orig_numbnd) = zero  ! Set force constant to zero
-                    new_req(numbnd - orig_numbnd) = req(icb(i)) !Preserve the eqm distance
-                    nba = nba+1
+                if (((iatnum == 1 .OR. jatnum == 1) .AND. mlp_shake == 1) .OR. (mlp_shake == 2)) then
+                    ! fix the bond force constant to zero
+                    numbnd = numbnd + 1
+                    new_rk(numbnd - orig_numbnd) = zero   ! bond force constant
+                    new_req(numbnd - orig_numbnd) = req(icb(i))  ! bond length
+                    nba = nba + 1
                     ib(nba) = ib(i)
                     jb(nba) = jb(i)
                     icb(nba) = numbnd
-                    !else we do nothing and the bond doesn't get added to the bond list.
-                    write(6,*) 'Found ANI bond pair, set ',iat,jat,' to zero force constant'
+                    if (mlp_shake == 2) then
+                        write(6,*) 'Found ML bond pair (all atoms fixed), set ', iat, jat, ' to zero force constant'
+                    else
+                        write(6,*) 'Found ML-H bond pair, set ', iat, jat, ' to zero force constant'
+                    end if
                 else
-                    write(6,*) 'Found ANI bond pair, neglect ',iat,jat
-                end if 
+                    write(6,*) 'Found ML bond pair, neglect ', iat, jat
+                end if
             else
             !We add the current pair to the list if both atoms are not bellied AND/OR
             !both in the QM region
@@ -92,6 +94,86 @@ module ani_set_mm_para
     return
 
     end subroutine ani_setbon 
+
+    subroutine ani_setbon_heavy(nb, ib, jb, icb, igrp, nbonh)
+        use ani_module, only : ani_nml, ani_struct
+        use parms,       only : numbnd, orig_numbnd, add_qmmm_bonds, req
+        use constants,   only : zero
+        implicit none
+        ! Passed arguments
+        integer, intent(inout) :: nb
+        integer, intent(inout) :: ib(nb), jb(nb), icb(nb)
+        integer, intent(in)    :: igrp(*)
+        integer, intent(inout)    :: nbonh 
+
+        ! Internal variables
+        integer nba, i, iat, jat
+        logical iq, jq
+        integer j, iatnum, jatnum
+        real(8), dimension(nb) :: new_rk
+        real(8), dimension(nb) :: new_req
+        integer mlp_shake
+
+        ! numbnd = number of bond parameters (changed)
+        ! orig_numbnd = number of bond parameters (unchanged)
+        ! numbnd - orig_numbnd = number of bond parameters added during this subroutine
+
+        orig_numbnd = numbnd
+
+        mlp_shake = ani_nml%mlp_shake
+
+        nba = nbonh
+
+        do i = 1, nb
+            iat = ib(i)/3 + 1
+            jat = jb(i)/3 + 1
+            iq = .FALSE.
+            jq = .FALSE.
+            if (ani_nml%ifmlp) then
+                do j = 1, ani_nml%ani_natom
+                    if (iat == ani_struct%ani_mask_index(j)) then
+                        iq = .true.
+                        iatnum = ani_struct%ani_species(j)
+                    elseif (jat == ani_struct%ani_mask_index(j)) then
+                        jq = .true.
+                        jatnum = ani_struct%ani_species(j)
+                    end if
+                end do
+            endif
+            iq = iq .and. jq
+            if ((igrp(iat) > 0 .or. igrp(jat) > 0)) then
+                if (iq) then 
+                    if ( ((iatnum == 1 .OR. jatnum == 1) .AND. mlp_shake == 1) .OR. (mlp_shake == 2) ) then
+                        numbnd = numbnd + 1
+                        new_rk(numbnd - orig_numbnd) = zero
+                        new_req(numbnd - orig_numbnd) = req(icb(i))
+                        nba = nba + 1
+                        ib(nba) = ib(i)
+                        jb(nba) = jb(i)
+                        icb(nba) = numbnd
+                        if (mlp_shake == 2) then
+                            write(6,*) 'Found ML bond pair (all heavy atoms fixed), set ', iat, jat, ' to zero force constant'
+                        else
+                            write(6,*) 'Found ML-H bond pair in heavy region, set ', iat, jat, ' to zero force constant'
+                        end if
+                    else
+                        write(6,*) 'Found ML bond pair in heavy region, neglect ', iat, jat
+                    end if
+                else
+                    nba = nba + 1
+                    ib(nba) = ib(i)
+                    jb(nba) = jb(i)
+                    icb(nba) = icb(i)
+                end if
+            end if
+        end do
+        nb = nba
+
+        call add_qmmm_bonds(new_rk, new_req)
+
+        return
+    end subroutine ani_setbon_heavy
+
 
     !+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
     !+ Remove QM/MM or non-belly angle parameters

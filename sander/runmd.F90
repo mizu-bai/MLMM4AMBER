@@ -561,7 +561,6 @@ subroutine runmd(xx, ix, ih, ipairs, x, winv, amass, f, v, vold, xr, xc, &
   fac(1) = boltz2*rndf
   fac(2) = boltz2*rndfp
   if (rndfp < 0.1d0) fac(2) = 1.d-6
-
 #ifdef LES
   ! Replaced solvent variables with LES ones
   ! since separate solvent coupling no longer used
@@ -840,13 +839,13 @@ subroutine runmd(xx, ix, ih, ipairs, x, winv, amass, f, v, vold, xr, xc, &
 
 !------------------------------------------------------------------------------
     ! for path-integral MD:
-
     if (ipimd == NMPIMD .or. ipimd == CMD) then
 #if defined(MPI) || defined(LES)
       call trans_pos_nmode_to_cart(x, cartpos)
 #else
       call trans_pos_nmode_to_cart(cartpos)
 #endif /* MPI or LES */
+
       call force(xx, ix, ih, ipairs, cartpos, f, ener, ener%vir, xx(l96), &
                  xx(l97), xx(l98), xx(l99), qsetup, do_list_update,nstep)
 #if defined(MPI) && defined(LES)
@@ -1675,7 +1674,6 @@ subroutine runmd(xx, ix, ih, ipairs, x, winv, amass, f, v, vold, xr, xc, &
     call iLudt(x, v, istart, iend, sinrdata)
     ! }}}
   endif
-
 !------------------------------------------------------------------------------
   ! The main loop for performing dynamics steps: at this point, the
   ! coordinates are a half-step "ahead" of the velocities; the variable
@@ -1849,7 +1847,9 @@ subroutine runmd(xx, ix, ih, ipairs, x, winv, amass, f, v, vold, xr, xc, &
 
 !------------------------------------------------------------------------------
     ! This(!) is where the force() routine mainly gets called:
-
+    call force(xx, ix, ih, ipairs, x, f, ener, ener%vir, xx(l96), xx(l97), &
+               xx(l98), xx(l99), qsetup, do_list_update,nstep)
+    
     ! determine mass center
 #ifdef MPI
     if (sanderrank.eq.0) then
@@ -1864,9 +1864,6 @@ subroutine runmd(xx, ix, ih, ipairs, x, winv, amass, f, v, vold, xr, xc, &
 
     end if
 #endif
-
-    call force(xx, ix, ih, ipairs, x, f, ener, ener%vir, xx(l96), xx(l97), &
-               xx(l98), xx(l99), qsetup, do_list_update,nstep)
 
     !   EVB umbrellas:  {{{
 #if defined(MPI)
@@ -1963,6 +1960,8 @@ subroutine runmd(xx, ix, ih, ipairs, x, winv, amass, f, v, vold, xr, xc, &
 
     ! If this is a perturb to nothing run, scale forces and calculate dvdl
     call sc_nomix_frc(f,nr3,ener)
+    write(6,*) "force mpi bcast"
+    call amflsh(6)
     if (numtasks > 1) then
       call mpi_bcast(f, nr3, MPI_DOUBLE_PRECISION, 0, commsander, ierr)
       call mpi_bcast(ener, state_rec_len, MPI_DOUBLE_PRECISION, 0, &
@@ -4554,6 +4553,7 @@ subroutine runmd(xx, ix, ih, ipairs, x, winv, amass, f, v, vold, xr, xc, &
       end if
 #endif /* LES */
       call prntmd(total_nstep, t, ener, onefac, 7, .false.)
+      !call cenmas(nr, f, v, amass, ekcm, xcm, vcm, acm, ekrot, ocm, 4)
       if (ischeme > 0 .and. rem == 0 .and. master) then
         write(fh_ek, '(I10,2(1x,F14.4))') nstep, ekph, ekph*onefac(1)
       endif
