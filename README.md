@@ -32,21 +32,19 @@ This repository contains the implementation of a hybrid Machine Learning / Molec
 
 This work is based on the methods described in the following papers:
 
-### Published Article (J. Chem. Theory Comput.)
-
-**"Machine Learning Potential Driven MD Simulations for Drug Molecules in Explicit Water Using Amber"**
-
-> Xujian Wang, Xiongwu Wu, Bernard R. Brooks, and Junmei Wang
-> J. Chem. Theory Comput. 2025
-> DOI: [10.1021/acs.jctc.5c00598](https://pubs.acs.org/doi/10.1021/acs.jctc.5c00598)
-
-### Preprint (ChemRxiv)
+### Article
 
 **"Accurate Free Energy Calculation via Multiscale Simulations Driven by Hybrid Machine Learning and Molecular Mechanics Potentials"**
 
 > Xujian Wang, Xiongwu Wu, Bernard R. Brooks, and Junmei Wang
+> JCTC, 2025
+> DOI: [10.1021/acs.jctc.5c00598](https://pubs.acs.org/doi/10.1021/acs.jctc.5c00598)
+
+**"Redefining Computational Enzymology with Multiscale Machine Learning/Molecular Mechanics Metadynamics: Deciphering Catalytic Mechanism and Stereoselectivity in Diels–Alderases"**
+
+> Xujian Wang, Haocheng Tang, Xiongwu Wu, Bernard R. Brooks, Junmei Wang and Wan-Lu Li
 > ChemRxiv, 2025
-> DOI: [10.26434/chemrxiv-2025-x2k6j](https://chemrxiv.org/doi/full/10.26434/chemrxiv-2025-x2k6j)
+> DOI: [[10.1021/acs.jctc.5c00598](https://chemrxiv.org/doi/full/10.26434/chemrxiv-2025-x2k6j)](https://chemrxiv.org/doi/full/10.26434/chemrxiv-2025-x2k6j)
 
 ## Documentation
 
